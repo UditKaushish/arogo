@@ -12,9 +12,12 @@ export default function Input({ input, handleInputChange, handleSubmit }: InputP
 
   const handleVoiceInput = () => {
     if ("webkitSpeechRecognition" in window) {
+      // webkitSpeechRecognition is a vendor-prefixed browser API with no TypeScript types
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const recognition = new (window as any).webkitSpeechRecognition()
       recognition.onstart = () => setIsListening(true)
       recognition.onend = () => setIsListening(false)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       recognition.onresult = (event: any) => {
         const transcript = event.results[0][0].transcript
         handleInputChange({ target: { value: transcript } } as ChangeEvent<HTMLInputElement>)
