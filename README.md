@@ -25,17 +25,28 @@ The textbook content is indexed as a hierarchy of chapters and sections in `api/
 
 ## Run locally
 
-API:
+Tested with Python 3.9 and Node.js 22.
+
+API (first terminal):
 
 ```bash
 cd api
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install --upgrade pip
 pip install -r requirement.txt
 python api_ar.py
 ```
 
-The API runs at http://127.0.0.1:5000. Before running, change the path to `hierarchical_structure.json` near the top of `api_ar.py`, which is currently an absolute path from the original development machine.
+The first start downloads the three models (about 700 MB in total) and the NLTK data, then embeds the textbook passages. The API is ready when it prints `Running on http://127.0.0.1:5000`; with the models already downloaded that takes one to two minutes. It needs roughly 2 GB of free memory. Check it with:
 
-Frontend:
+```bash
+curl -X POST http://127.0.0.1:5000/query -H "Content-Type: application/json" -d '{"query": "What are the side effects of aspirin?"}'
+```
+
+Use `127.0.0.1` rather than `localhost` here: on macOS, `localhost:5000` can be answered by the AirPlay Receiver instead of the API.
+
+Frontend (second terminal):
 
 ```bash
 cd my-app
@@ -43,7 +54,7 @@ npm install
 npm run dev
 ```
 
-The app runs at http://localhost:3000.
+The app runs at http://localhost:3000 and sends each question to the API at http://127.0.0.1:5000/query. For a production build, run `npm run build` and then `npm start`.
 
 ## Notes
 

@@ -1,4 +1,6 @@
+import copy
 import json
+import os
 import nltk
 from nltk.stem import WordNetLemmatizer
 from flask import Flask, request, jsonify
@@ -19,7 +21,7 @@ CORS(app)  # Enable CORS to allow cross-origin requests
 # Download required NLTK resources
 nltk.download("wordnet")
 nltk.download("omw-1.4")
-nltk.download("punkt")
+nltk.download("punkt_tab")  # tokenizer data used by nltk.word_tokenize
 
 # Load NLP tools
 lemmatizer = WordNetLemmatizer()
@@ -38,19 +40,26 @@ medical_synonyms = {
     "osteoarthritis": ["degenerative joint disease"],
 }
 
-# Load hierarchical structured textbook data
-with open("C:/Users/LENOVO/OneDrive/Desktop/Arogo/api/hierarchical_structure.json", "r") as f:
+# Load hierarchical structured textbook data (the file sits next to this script)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(BASE_DIR, "hierarchical_structure.json"), "r") as f:
     hierarchical_data = json.load(f)
 
-# Flatten textbook content
+# Flatten textbook content into passages.
+# In hierarchical_structure.json the text of all three textbooks is stored under a
+# single node, so indexing one document per node gave retrieval exactly one
+# 900,000-word "document". Each node's text is therefore split into passages of
+# PASSAGE_WORDS words, which is what BM25, the embeddings and the re-ranker work on.
+PASSAGE_WORDS = 150
 documents = []
 document_ids = []
 
 def extract_text(node):
-    """Extracts text from hierarchical nodes recursively."""
-    if node.get("content"):
-        documents.append(" ".join(node["content"]))
-        document_ids.append(node["node_id"])
+    """Extracts text from hierarchical nodes recursively, split into passages."""
+    words = " ".join(node.get("content") or []).split()
+    for start in range(0, len(words), PASSAGE_WORDS):
+        documents.append(" ".join(words[start:start + PASSAGE_WORDS]))
+        document_ids.append(f"{node['node_id']}:{start // PASSAGE_WORDS}")
 
     for child in node.get("children", []):
         extract_text(child)
@@ -67,6 +76,11 @@ document_embeddings = semantic_model.encode(documents, convert_to_tensor=True)
 
 # Load Cross-Encoder Model for Re-ranking
 cross_encoder_model = AutoModelForSequenceClassification.from_pretrained("cross-encoder/ms-marco-MiniLM-L-6-v2")
+# from_pretrained memory-maps the downloaded weights. On Apple Silicon (seen on macOS 26.3
+# with torch 2.8 and 2.15) running the model on the CPU straight from that mapping returned
+# NaN for every score, so re-ranking silently did nothing. Copying the weights into ordinary
+# memory gives correct scores.
+cross_encoder_model = copy.deepcopy(cross_encoder_model)
 cross_encoder_tokenizer = AutoTokenizer.from_pretrained("cross-encoder/ms-marco-MiniLM-L-6-v2")
 
 # Load GPT Model for Answer Generation
@@ -117,29 +131,28 @@ def rerank_results(query, results):
 
 def generate_answer(query):
     # Retrieve relevant documents based on the query
-    retrieved_documents = semantic_search(query, top_n=3)
+    # semantic_search returns {"node_id", "content"} dicts; the prompt needs the text
+    retrieved_documents = [doc["content"] for doc in semantic_search(query, top_n=3)]
 
     # Debugging: Check if retrieval failed
     if not retrieved_documents:
         print("Warning: No documents retrieved!")
         retrieved_documents = ["No relevant context available."]
 
-    # Ensure retrieved_documents is a list of strings
-    if not isinstance(retrieved_documents, list) or not all(isinstance(doc, str) for doc in retrieved_documents):
-        print("Error: Retrieved documents are not in the expected format!")
-        retrieved_documents = ["No relevant context available."]
-
     # Concatenate the retrieved documents to provide context
     context = " ".join(retrieved_documents)
 
-    # Limit the context length
-    max_context_length = 1024 - 50  # Reserving tokens for the generated answer
-    context_words = context.split()
-    if len(context_words) > max_context_length:
-        context = " ".join(context_words[:max_context_length])
-
     # Construct the prompt
-    prompt = f"Given the following context, answer the question concisely:\n\nContext: {context}\n\nQuestion: {query}"
+    prompt_start = "Given the following context, answer the question concisely:\n\nContext: "
+    prompt_end = f"\n\nQuestion: {query}"
+
+    # Limit the context length. GPT-2 reads at most 1024 tokens (not words), so the
+    # context is trimmed in tokens, leaving room for the instructions, the question
+    # and the 50 generated tokens (plus a small margin).
+    max_context_length = 1024 - 50 - 8 - len(tokenizer.encode(prompt_start + prompt_end))
+    context = tokenizer.decode(tokenizer.encode(context, truncation=True, max_length=max_context_length))
+
+    prompt = prompt_start + context + prompt_end
 
     # Generate response using the LLM
     response = llm(prompt, max_new_tokens=50, truncation=True, pad_token_id=50256)
@@ -185,4 +198,4 @@ def query():
         return jsonify({"error": "An error occurred while processing the query."}), 500
 
 if __name__ == "__main__":
-    app.run(port=5000, debug=True)
+    app.run(port=5000)

@@ -8,7 +8,7 @@ import DarkModeToggle from "./components/DarkModeToggle";
 interface ChatMessage {
   id: number;
   content: string;
-  role: "user" | "bot";
+  role: "user" | "assistant";
 }
 
 export default function Chat() {
@@ -49,14 +49,14 @@ export default function Chat() {
       if (!res.ok) throw new Error("Failed to fetch response");
 
       const data = await res.json();
-      const botMessage: ChatMessage = { id: Date.now() + 1, content: data.answer, role: "bot" };
+      const botMessage: ChatMessage = { id: Date.now() + 1, content: data.answer, role: "assistant" };
 
       setMessages((prev) => [...prev, botMessage]);
     } catch (error) {
       console.error("Error fetching response:", error);
       setMessages((prev) => [
         ...prev,
-        { id: Date.now() + 2, content: "⚠️ Error fetching response. Please try again.", role: "bot" },
+        { id: Date.now() + 2, content: "⚠️ Error fetching response. Please try again.", role: "assistant" },
       ]);
     } finally {
       setLoading(false);
